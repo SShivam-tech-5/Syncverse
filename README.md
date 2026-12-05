@@ -75,13 +75,6 @@ npm run dev
 
 Open the link shown in the terminal, and you are ready to go.
 
-## What I Want to Improve
-
-- Make group calls more stable
-- Fix the stop screen sharing button
-- Show participant names on their videos
-- Support calls on strict networks using a TURN server
-- Add tests
 
 ## Author
 
