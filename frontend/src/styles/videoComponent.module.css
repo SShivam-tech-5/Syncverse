@@ -143,6 +143,281 @@
     display: none;
 }
 
+/* ─── Conference Grid & Zoom-Style Spotlight ────────────────────── */
+.conferenceStage {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 58px 16px 90px 16px;
+    overflow-y: auto;
+    align-content: center;
+    justify-content: center;
+    transition: padding 0.3s ease;
+}
+
+.conferenceStageChatOpen {
+    padding-right: 344px;
+}
+
+.videoTile {
+    position: relative;
+    border-radius: 16px;
+    overflow: hidden;
+    background: #0D0D20;
+    border: 1px solid rgba(255,255,255,0.08);
+    box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+    aspect-ratio: 16/9;
+    flex: 1 1 calc(50% - 12px);
+    min-width: 220px;
+    max-width: 600px;
+    cursor: pointer;
+    transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+    user-select: none;
+}
+
+.videoTile:hover {
+    border-color: rgba(124,58,237,0.55);
+    box-shadow: 0 12px 36px rgba(124,58,237,0.22);
+    transform: translateY(-2px);
+}
+
+.videoTile:focus-visible {
+    outline: 2px solid #9F67FF;
+    outline-offset: 2px;
+}
+
+.tilePinHint {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    background: rgba(10,10,24,0.72);
+    border: 1px solid rgba(255,255,255,0.16);
+    backdrop-filter: blur(8px);
+    color: #F0F0FF;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0.78;
+    transition: opacity 0.2s ease, background 0.2s ease, border-color 0.2s ease;
+    z-index: 5;
+}
+
+.videoTile:hover .tilePinHint {
+    opacity: 1;
+    background: rgba(124,58,237,0.85);
+    border-color: rgba(167,139,250,0.8);
+}
+
+/* ── Spotlight Mode (Pinned Fullscreen Participant) ── */
+.spotlightContainer {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 58px 16px 90px 16px;
+    gap: 10px;
+    transition: padding 0.3s ease;
+    z-index: 10;
+}
+
+.spotlightContainerChatOpen {
+    padding-right: 344px;
+}
+
+.spotlightMain {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    border-radius: 18px;
+    overflow: hidden;
+    background: #0B0B1A;
+    border: 1px solid rgba(124,58,237,0.38);
+    box-shadow: 0 18px 60px rgba(0,0,0,0.65);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.spotlightVideo {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: #050510;
+}
+
+.spotlightAvatarWrap {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    background: radial-gradient(circle at center, rgba(124,58,237,0.16) 0%, #090915 70%);
+}
+
+.spotlightAvatar {
+    width: clamp(96px, 18vw, 150px);
+    height: clamp(96px, 18vw, 150px);
+    border-radius: 50%;
+    background: linear-gradient(135deg, rgba(124,58,237,0.35), rgba(59,130,246,0.25));
+    border: 3px solid rgba(167,139,250,0.6);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 0 40px rgba(124,58,237,0.3);
+}
+
+.spotlightTopBar {
+    position: absolute;
+    top: 14px;
+    left: 14px;
+    right: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    z-index: 6;
+    pointer-events: none;
+}
+
+.pinnedBadge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: 10px;
+    background: rgba(12,12,28,0.82);
+    border: 1px solid rgba(124,58,237,0.45);
+    backdrop-filter: blur(10px);
+    color: #E9D5FF;
+    font-size: 0.8rem;
+    font-weight: 700;
+    pointer-events: auto;
+}
+
+.unpinBtn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 14px;
+    border-radius: 10px;
+    background: rgba(12,12,28,0.85);
+    border: 1px solid rgba(255,255,255,0.18);
+    backdrop-filter: blur(10px);
+    color: #F0F0FF;
+    font-size: 0.8rem;
+    font-weight: 700;
+    font-family: 'Inter', sans-serif;
+    cursor: pointer;
+    pointer-events: auto;
+    transition: background 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+}
+
+.unpinBtn:hover {
+    background: rgba(124,58,237,0.85);
+    border-color: rgba(167,139,250,0.8);
+    transform: translateY(-1px);
+}
+
+.spotlightBottomHint {
+    position: absolute;
+    bottom: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 5px 12px;
+    border-radius: 100px;
+    background: rgba(0,0,0,0.62);
+    border: 1px solid rgba(255,255,255,0.1);
+    backdrop-filter: blur(8px);
+    color: #C4C4DC;
+    font-size: 0.72rem;
+    font-weight: 600;
+    pointer-events: none;
+    white-space: nowrap;
+}
+
+/* ── Filmstrip (Other Participants During Spotlight) ── */
+.filmstrip {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    overflow-x: auto;
+    padding: 2px 0;
+    flex-shrink: 0;
+    height: 92px;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255,255,255,0.18) transparent;
+}
+
+.filmstrip::-webkit-scrollbar {
+    height: 4px;
+}
+
+.filmstrip::-webkit-scrollbar-thumb {
+    background: rgba(255,255,255,0.18);
+    border-radius: 2px;
+}
+
+.filmstripTile {
+    position: relative;
+    height: 100%;
+    aspect-ratio: 16/9;
+    flex: 0 0 auto;
+    border-radius: 12px;
+    overflow: hidden;
+    background: #0D0D20;
+    border: 1.5px solid rgba(255,255,255,0.12);
+    cursor: pointer;
+    transition: border-color 0.2s ease, transform 0.2s ease;
+}
+
+.filmstripTile:hover {
+    border-color: #9F67FF;
+    transform: translateY(-2px);
+}
+
+/* ── Clickable & Draggable Local PiP ── */
+.localPip {
+    position: absolute;
+    bottom: 96px;
+    right: 16px;
+    width: 160px;
+    aspect-ratio: 4/3;
+    border-radius: 14px;
+    overflow: hidden;
+    border: 2px solid rgba(124,58,237,0.6);
+    box-shadow: 0 8px 32px rgba(0,0,0,0.7), 0 0 0 1px rgba(255,255,255,0.05);
+    background: #0D0D20;
+    z-index: 30;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.localPip:hover {
+    border-color: #A78BFA;
+    box-shadow: 0 12px 36px rgba(124,58,237,0.35);
+}
+
+.localPipDragging {
+    cursor: grabbing;
+    border-color: #A78BFA;
+    transform: scale(1.04);
+    box-shadow: 0 18px 48px rgba(0,0,0,0.75), 0 0 0 2px rgba(167,139,250,0.5);
+    transition: none;
+    z-index: 40;
+}
+
 /* ─── Control Bar ──────────────────────────────────────────────── */
 .buttonContainers {
     position: absolute;
@@ -345,10 +620,48 @@
     .chatRoom {
         width: 280px;
     }
+
+    .conferenceStageChatOpen,
+    .spotlightContainerChatOpen {
+        padding-right: 304px;
+    }
 }
 
 /* Mobile */
 @media (max-width: 768px) {
+    /* Keep full width when chat opens as bottom sheet on mobile */
+    .conferenceStage {
+        padding: 48px 10px 88px 10px;
+    }
+
+    .conferenceStageChatOpen {
+        padding-right: 10px;
+    }
+
+    .spotlightContainer {
+        padding: 48px 10px 88px 10px;
+    }
+
+    .spotlightContainerChatOpen {
+        padding-right: 10px;
+    }
+
+    .filmstrip {
+        height: 76px;
+        gap: 8px;
+    }
+
+    .spotlightBottomHint {
+        font-size: 0.68rem;
+        padding: 4px 10px;
+    }
+
+    .localPip {
+        width: 120px;
+        bottom: 90px;
+        right: 10px;
+    }
+
     /* Lobby */
     .lobbyContainer {
         padding: 1rem;

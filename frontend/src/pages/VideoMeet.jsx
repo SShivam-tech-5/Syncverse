@@ -13,6 +13,9 @@ import ChatIcon from '@mui/icons-material/Chat';
 import SendIcon from '@mui/icons-material/Send';
 import PersonIcon from '@mui/icons-material/Person';
 import CloseIcon from '@mui/icons-material/Close';
+import PushPinIcon from '@mui/icons-material/PushPin';
+import OpenInFullIcon from '@mui/icons-material/OpenInFull';
+import GridViewIcon from '@mui/icons-material/GridView';
 import { createTheme, ThemeProvider } from '@mui/material/styles';
 import styles from '../styles/videoComponent.module.css';
 import server from '../environment';
@@ -46,11 +49,57 @@ const peerConfigConnections = {
     iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
 };
 
+/* ─── Reusable StreamVideo (safe across Grid ↔ Spotlight swaps) ──── */
+function StreamVideo({ stream, muted = false, mirror = false, className, style, videoRefObj }) {
+    const elRef = useRef(null);
+
+    const setRef = React.useCallback((el) => {
+        elRef.current = el;
+        if (videoRefObj) videoRefObj.current = el;
+        if (el && stream && el.srcObject !== stream) {
+            el.srcObject = stream;
+        }
+    }, [stream, videoRefObj]);
+
+    useEffect(() => {
+        if (elRef.current && stream && elRef.current.srcObject !== stream) {
+            elRef.current.srcObject = stream;
+        }
+    }, [stream]);
+
+    return (
+        <video
+            ref={setRef}
+            autoPlay
+            muted={muted}
+            playsInline
+            className={className}
+            style={{
+                ...style,
+                transform: mirror ? 'scaleX(-1)' : 'none',
+            }}
+        />
+    );
+}
+
 /* ─── Local Video PiP ────────────────────────────────────────────────
-   Small floating self-view in the bottom-right corner.
-   Does NOT occupy a grid slot — remote videos fill the whole grid.
+   Floating self-view: drag/swipe anywhere on screen, or tap/click
+   to pin yourself fullscreen like Zoom.
 ─────────────────────────────────────────────────────────────────── */
-function LocalVideoPiP({ localVideoref, username, video, audio }) {
+function LocalVideoPiP({ localVideoref, username, video, audio, screen, onPin, position, setPosition }) {
+    const containerRef = useRef(null);
+    const dragState = useRef({
+        dragging: false,
+        moved: false,
+        startX: 0,
+        startY: 0,
+        originLeft: 0,
+        originTop: 0,
+        width: 160,
+        height: 120,
+    });
+    const [isDragging, setIsDragging] = useState(false);
+
     // Callback ref: sets srcObject the instant the DOM node is created,
     // avoiding the lobby→room element-swap race condition.
     const handleVideoRef = React.useCallback((el) => {
@@ -58,45 +107,127 @@ function LocalVideoPiP({ localVideoref, username, video, audio }) {
             localVideoref.current = el;
             if (window.localStream) el.srcObject = window.localStream;
         }
+    }, [localVideoref]);
+
+    const clamp = React.useCallback((x, y, width, height) => {
+        const margin = 8;
+        const bottomReserve = 90; // keep clear of control bar
+        const maxX = Math.max(margin, window.innerWidth - width - margin);
+        const maxY = Math.max(margin, window.innerHeight - height - bottomReserve);
+        return {
+            x: Math.min(Math.max(x, margin), maxX),
+            y: Math.min(Math.max(y, margin), maxY),
+        };
     }, []);
 
+    // Keep custom position inside viewport on window resize / phone rotate
+    useEffect(() => {
+        if (!position) return;
+        const handleResize = () => {
+            const el = containerRef.current;
+            if (!el) return;
+            const rect = el.getBoundingClientRect();
+            setPosition((curr) => (curr ? clamp(curr.x, curr.y, rect.width, rect.height) : curr));
+        };
+        window.addEventListener('resize', handleResize);
+        return () => window.removeEventListener('resize', handleResize);
+    }, [position, clamp, setPosition]);
+
+    const handlePointerDown = (e) => {
+        // Ignore right-click or expand button click
+        if (e.button !== undefined && e.button !== 0) return;
+        const el = containerRef.current;
+        if (!el) return;
+
+        const rect = el.getBoundingClientRect();
+        dragState.current = {
+            dragging: true,
+            moved: false,
+            startX: e.clientX,
+            startY: e.clientY,
+            originLeft: rect.left,
+            originTop: rect.top,
+            width: rect.width,
+            height: rect.height,
+        };
+        try { el.setPointerCapture(e.pointerId); } catch {}
+    };
+
+    const handlePointerMove = (e) => {
+        const d = dragState.current;
+        if (!d.dragging) return;
+
+        const dx = e.clientX - d.startX;
+        const dy = e.clientY - d.startY;
+        if (!d.moved && Math.hypot(dx, dy) > 6) {
+            d.moved = true;
+            setIsDragging(true);
+        }
+        if (!d.moved) return;
+
+        const next = clamp(d.originLeft + dx, d.originTop + dy, d.width, d.height);
+        setPosition(next);
+    };
+
+    const handlePointerUp = (e) => {
+        const d = dragState.current;
+        if (!d.dragging) return;
+        const wasDrag = d.moved;
+        d.dragging = false;
+        d.moved = false;
+        setIsDragging(false);
+        try { containerRef.current?.releasePointerCapture(e.pointerId); } catch {}
+
+        // If user tapped without dragging, open fullscreen spotlight
+        if (!wasDrag) {
+            onPin?.();
+        }
+    };
+
+    const showVideo = video || screen;
+    const positionStyle = position
+        ? { left: position.x, top: position.y, right: 'auto', bottom: 'auto' }
+        : undefined;
+
     return (
-        <div style={{
-            position: 'absolute',
-            bottom: 96,          /* sit just above the control bar */
-            right: 16,
-            width: 160,
-            aspectRatio: '4/3',
-            borderRadius: 14,
-            overflow: 'hidden',
-            border: '2px solid rgba(124,58,237,0.6)',
-            boxShadow: '0 8px 32px rgba(0,0,0,0.7), 0 0 0 1px rgba(255,255,255,0.05)',
-            background: '#0D0D20',
-            zIndex: 30,
-            cursor: 'default',
-        }}>
+        <div
+            ref={containerRef}
+            className={`${styles.localPip} ${isDragging ? styles.localPipDragging : ''}`}
+            style={positionStyle}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+            onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onPin?.()}
+            role="button"
+            tabIndex={0}
+            title="Drag anywhere or tap to view full screen"
+        >
             {/* Your mirrored video */}
             <video
                 ref={handleVideoRef}
                 autoPlay
                 muted          /* must be muted — your own audio would echo */
                 playsInline
+                draggable={false}
                 style={{
                     width: '100%',
                     height: '100%',
                     objectFit: 'cover',
-                    transform: 'scaleX(-1)',
-                    display: video ? 'block' : 'none',
+                    pointerEvents: 'none',
+                    transform: screen ? 'none' : 'scaleX(-1)',
+                    display: showVideo ? 'block' : 'none',
                 }}
             />
 
             {/* Camera-off avatar */}
-            {!video && (
+            {!showVideo && (
                 <div style={{
                     position: 'absolute', inset: 0,
                     display: 'flex', flexDirection: 'column',
                     alignItems: 'center', justifyContent: 'center',
                     gap: 6, background: '#0D0D20',
+                    pointerEvents: 'none',
                 }}>
                     <div style={{
                         width: 40, height: 40, borderRadius: '50%',
@@ -109,19 +240,34 @@ function LocalVideoPiP({ localVideoref, username, video, audio }) {
                 </div>
             )}
 
+            {/* Pin/expand button */}
+            <div
+                className={styles.tilePinHint}
+                style={{ top: 6, right: 6, width: 22, height: 22, borderRadius: 6, cursor: 'pointer' }}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                    e.stopPropagation();
+                    onPin?.();
+                }}
+                title="View full screen"
+            >
+                <OpenInFullIcon style={{ fontSize: 13 }} />
+            </div>
+
             {/* "You" label — bottom */}
             <div style={{
                 position: 'absolute', bottom: 0, left: 0, right: 0,
                 background: 'linear-gradient(to top,rgba(0,0,0,0.75),transparent)',
                 padding: '10px 6px 5px',
                 display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                pointerEvents: 'none',
             }}>
                 <span style={{
                     color: '#F0F0FF', fontSize: '0.65rem', fontWeight: 700,
                     fontFamily: 'Inter', background: 'rgba(124,58,237,0.75)',
                     borderRadius: 5, padding: '2px 6px',
                 }}>
-                    You
+                    {username ? `${username} (You)` : 'You'}
                 </span>
                 {/* mic muted indicator */}
                 {!audio && (
@@ -139,38 +285,29 @@ function LocalVideoPiP({ localVideoref, username, video, audio }) {
 }
 
 /* ─── Remote Video Tile ──────────────────────────────────────────── */
-function RemoteVideoTile({ socketId, stream, index }) {
-    const videoEl = useRef(null);
-
-    useEffect(() => {
-        if (videoEl.current && stream) {
-            videoEl.current.srcObject = stream;
-        }
-    }, [stream]);
-
+function RemoteVideoTile({ stream, index, onPin }) {
     return (
-        <div style={{
-            position: 'relative',
-            borderRadius: 16,
-            overflow: 'hidden',
-            background: '#0D0D20',
-            border: '1px solid rgba(255,255,255,0.06)',
-            boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
-            aspectRatio: '16/9',
-            flex: '1 1 calc(50% - 12px)',
-            minWidth: 220,
-            maxWidth: 600,
-        }}>
-            <video
-                ref={videoEl}
-                autoPlay
-                playsInline
+        <div
+            className={styles.videoTile}
+            onClick={onPin}
+            onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onPin?.()}
+            role="button"
+            tabIndex={0}
+            title="Tap to pin full screen"
+        >
+            <StreamVideo
+                stream={stream}
                 style={{
                     width: '100%',
                     height: '100%',
                     objectFit: 'cover',
                 }}
             />
+
+            {/* Expand/pin hint icon */}
+            <div className={styles.tilePinHint}>
+                <OpenInFullIcon style={{ fontSize: 15 }} />
+            </div>
 
             {/* Participant number label */}
             <div style={{
@@ -213,6 +350,16 @@ export default function VideoMeetComponent() {
     let [username, setUsername] = useState('');
     const videoRef = useRef([]);
     let [videos, setVideos] = useState([]);
+    let [pinnedId, setPinnedId] = useState(null); // null | 'local' | socketId
+    let [pipPos, setPipPos] = useState(null); // null = default bottom-right, or { x, y }
+
+    useEffect(() => {
+        const handleKeyDown = (e) => {
+            if (e.key === 'Escape') setPinnedId(null);
+        };
+        window.addEventListener('keydown', handleKeyDown);
+        return () => window.removeEventListener('keydown', handleKeyDown);
+    }, []);
 
     useEffect(() => {
         getPermissions();
@@ -380,7 +527,12 @@ export default function VideoMeetComponent() {
             socketIdRef.current = socketRef.current.id;
             socketRef.current.on('chat-message', addMessage);
             socketRef.current.on('user-left', (id) => {
-                setVideos((videos) => videos.filter((video) => video.socketId !== id));
+                setVideos((prev) => {
+                    const updated = prev.filter((video) => video.socketId !== id);
+                    videoRef.current = updated;
+                    return updated;
+                });
+                setPinnedId((curr) => (curr === id ? null : curr));
             });
             socketRef.current.on('user-joined', (id, clients) => {
                 clients.forEach((socketListId) => {
@@ -588,97 +740,252 @@ export default function VideoMeetComponent() {
                         <span className={styles.roomCode}>{meetingCode}</span>
                     </div>
 
-                    {/* ── CONFERENCE GRID — remote participants only ── */}
-                    <div style={{
-                        position: 'absolute',
-                        inset: 0,
-                        display: 'flex',
-                        flexWrap: 'wrap',
-                        gap: 12,
-                        padding: showModal ? '56px 344px 90px 16px' : '56px 16px 90px 16px',
-                        overflowY: 'auto',
-                        alignContent: 'center',
-                        justifyContent: 'center',
-                        transition: 'padding 0.3s ease',
-                    }}>
-                        {/* REMOTE PARTICIPANT TILES — fill the whole space */}
-                        {videos.map((v, i) => (
-                            <RemoteVideoTile
-                                key={v.socketId}
-                                socketId={v.socketId}
-                                stream={v.stream}
-                                index={i}
-                            />
-                        ))}
+                    {/* ── SPOTLIGHT (ZOOM-LIKE PIN) OR GALLERY GRID ── */}
+                    {pinnedId !== null ? (() => {
+                        const isLocalPinned = pinnedId === 'local';
+                        const pinnedIndex = videos.findIndex((v) => v.socketId === pinnedId);
+                        const pinnedRemote = !isLocalPinned && pinnedIndex !== -1 ? videos[pinnedIndex] : null;
+                        const pinnedLabel = isLocalPinned
+                            ? (username ? `${username} (You)` : 'You')
+                            : pinnedRemote
+                                ? `Participant ${pinnedIndex + 1}`
+                                : 'Participant';
+                        const showLocalStream = video || screen;
+                        const filmstripRemotes = videos
+                            .map((v, idx) => ({ ...v, displayIndex: idx }))
+                            .filter((v) => v.socketId !== pinnedId);
+                        const hasFilmstrip = !isLocalPinned || filmstripRemotes.length > 0;
 
-                        {/* Waiting message when alone */}
-                        {videos.length === 0 && (
-                            <div style={{
-                                display: 'flex', flexDirection: 'column',
-                                alignItems: 'center', justifyContent: 'center',
-                                gap: 14, padding: '3rem 2rem',
-                                borderRadius: 20,
-                                background: 'rgba(255,255,255,0.02)',
-                                border: '1px dashed rgba(255,255,255,0.08)',
-                                width: '100%', maxWidth: 420,
-                            }}>
-                                {/* Pulsing ring */}
-                                <div style={{
-                                    width: 64, height: 64, borderRadius: '50%',
-                                    background: 'rgba(124,58,237,0.1)',
-                                    border: '1px solid rgba(124,58,237,0.25)',
-                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                    animation: 'waitPulse 2s ease-in-out infinite',
-                                }}>
-                                    <PersonIcon style={{ fontSize: 32, color: '#555570' }} />
-                                </div>
+                        return (
+                            <div
+                                className={`${styles.spotlightContainer} ${showModal ? styles.spotlightContainerChatOpen : ''}`}
+                            >
+                                {/* Fullscreen pinned participant */}
+                                <div
+                                    className={styles.spotlightMain}
+                                    onClick={() => setPinnedId(null)}
+                                    title="Tap to return to grid view"
+                                >
+                                    {isLocalPinned ? (
+                                        showLocalStream ? (
+                                            <StreamVideo
+                                                stream={window.localStream}
+                                                muted
+                                                mirror={!screen}
+                                                videoRefObj={localVideoref}
+                                                className={styles.spotlightVideo}
+                                            />
+                                        ) : (
+                                            <>
+                                                {/* Hidden ref sink so tracks stay accessible if camera off */}
+                                                <StreamVideo
+                                                    stream={window.localStream}
+                                                    muted
+                                                    videoRefObj={localVideoref}
+                                                    style={{ display: 'none' }}
+                                                />
+                                                <div className={styles.spotlightAvatarWrap}>
+                                                    <div className={styles.spotlightAvatar}>
+                                                        <PersonIcon style={{ fontSize: 68, color: '#A78BFA' }} />
+                                                    </div>
+                                                    <span style={{ color: '#F0F0FF', fontSize: '1.15rem', fontWeight: 800 }}>
+                                                        {pinnedLabel}
+                                                    </span>
+                                                    <span style={{ color: '#8B8BA8', fontSize: '0.82rem' }}>
+                                                        Camera is turned off
+                                                    </span>
+                                                </div>
+                                            </>
+                                        )
+                                    ) : pinnedRemote ? (
+                                        <StreamVideo
+                                            stream={pinnedRemote.stream}
+                                            className={styles.spotlightVideo}
+                                        />
+                                    ) : null}
 
-                                <div style={{ textAlign: 'center' }}>
-                                    <p style={{
-                                        fontFamily: 'Inter', fontSize: '1rem',
-                                        color: '#8B8BA8', fontWeight: 700,
-                                        margin: '0 0 6px',
-                                    }}>
-                                        You're the only one here
-                                    </p>
-                                    <p style={{
-                                        fontFamily: 'Inter', fontSize: '0.82rem',
-                                        color: '#444460', margin: '0 0 12px', lineHeight: 1.6,
-                                    }}>
-                                        This room is fresh — no one else has joined yet.
-                                        <br />Share the code to invite others:
-                                    </p>
-                                    {/* Copyable meeting code */}
-                                    <div
-                                        onClick={() => navigator.clipboard?.writeText(meetingCode)}
-                                        title="Click to copy"
-                                        style={{
-                                            display: 'inline-flex', alignItems: 'center', gap: 8,
-                                            background: 'rgba(124,58,237,0.12)',
-                                            border: '1px solid rgba(124,58,237,0.3)',
-                                            borderRadius: 8, padding: '6px 14px',
-                                            cursor: 'pointer',
-                                        }}>
-                                        <span style={{
-                                            fontFamily: 'monospace', fontSize: '1rem',
-                                            color: '#A78BFA', fontWeight: 700, letterSpacing: '1px',
-                                        }}>
-                                            {meetingCode}
-                                        </span>
-                                        <span style={{ fontSize: '0.7rem', color: '#555570' }}>📋 copy</span>
+                                    {/* Top bar: pinned badge + back to grid button */}
+                                    <div className={styles.spotlightTopBar}>
+                                        <div className={styles.pinnedBadge}>
+                                            <PushPinIcon style={{ fontSize: 15, color: '#A78BFA' }} />
+                                            <span>{pinnedLabel}</span>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            className={styles.unpinBtn}
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                setPinnedId(null);
+                                            }}
+                                        >
+                                            <GridViewIcon style={{ fontSize: 16 }} />
+                                            <span>Grid View</span>
+                                        </button>
+                                    </div>
+
+                                    <div className={styles.spotlightBottomHint}>
+                                        Tap screen or press Esc to exit full view
                                     </div>
                                 </div>
-                            </div>
-                        )}
-                    </div>
 
-                    {/* ── YOUR OWN VIDEO — small PiP in bottom-right corner ── */}
-                    <LocalVideoPiP
-                        localVideoref={localVideoref}
-                        username={username}
-                        video={video}
-                        audio={audio}
-                    />
+                                {/* Filmstrip of other participants */}
+                                {hasFilmstrip && (
+                                    <div className={styles.filmstrip}>
+                                        {!isLocalPinned && (
+                                            <div
+                                                className={styles.filmstripTile}
+                                                onClick={() => setPinnedId('local')}
+                                                title="Tap to pin You"
+                                            >
+                                                {showLocalStream ? (
+                                                    <StreamVideo
+                                                        stream={window.localStream}
+                                                        muted
+                                                        mirror={!screen}
+                                                        videoRefObj={localVideoref}
+                                                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                                                    />
+                                                ) : (
+                                                    <>
+                                                        <StreamVideo
+                                                            stream={window.localStream}
+                                                            muted
+                                                            videoRefObj={localVideoref}
+                                                            style={{ display: 'none' }}
+                                                        />
+                                                        <div style={{
+                                                            width: '100%', height: '100%',
+                                                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                                            background: '#0D0D20',
+                                                        }}>
+                                                            <PersonIcon style={{ color: '#7C3AED', fontSize: 28 }} />
+                                                        </div>
+                                                    </>
+                                                )}
+                                                <span style={{
+                                                    position: 'absolute', bottom: 4, left: 6,
+                                                    fontSize: '0.62rem', fontWeight: 700, color: '#F0F0FF',
+                                                    background: 'rgba(124,58,237,0.8)', borderRadius: 4, padding: '1px 5px',
+                                                }}>
+                                                    You
+                                                </span>
+                                            </div>
+                                        )}
+
+                                        {filmstripRemotes.map((rv) => (
+                                            <div
+                                                key={rv.socketId}
+                                                className={styles.filmstripTile}
+                                                onClick={() => setPinnedId(rv.socketId)}
+                                                title={`Tap to pin Participant ${rv.displayIndex + 1}`}
+                                            >
+                                                <StreamVideo
+                                                    stream={rv.stream}
+                                                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                                                />
+                                                <span style={{
+                                                    position: 'absolute', bottom: 4, left: 6,
+                                                    fontSize: '0.62rem', fontWeight: 700, color: '#F0F0FF',
+                                                    background: 'rgba(0,0,0,0.7)', borderRadius: 4, padding: '1px 5px',
+                                                }}>
+                                                    P{rv.displayIndex + 1}
+                                                </span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        );
+                    })() : (
+                        <>
+                            {/* ── CONFERENCE GRID — remote participants only ── */}
+                            <div
+                                className={`${styles.conferenceStage} ${showModal ? styles.conferenceStageChatOpen : ''}`}
+                            >
+                                {/* REMOTE PARTICIPANT TILES — tap any tile to pin full screen */}
+                                {videos.map((v, i) => (
+                                    <RemoteVideoTile
+                                        key={v.socketId}
+                                        stream={v.stream}
+                                        index={i}
+                                        onPin={() => setPinnedId(v.socketId)}
+                                    />
+                                ))}
+
+                                {/* Waiting message when alone */}
+                                {videos.length === 0 && (
+                                    <div style={{
+                                        display: 'flex', flexDirection: 'column',
+                                        alignItems: 'center', justifyContent: 'center',
+                                        gap: 14, padding: '3rem 2rem',
+                                        borderRadius: 20,
+                                        background: 'rgba(255,255,255,0.02)',
+                                        border: '1px dashed rgba(255,255,255,0.08)',
+                                        width: '100%', maxWidth: 420,
+                                    }}>
+                                        {/* Pulsing ring */}
+                                        <div style={{
+                                            width: 64, height: 64, borderRadius: '50%',
+                                            background: 'rgba(124,58,237,0.1)',
+                                            border: '1px solid rgba(124,58,237,0.25)',
+                                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                            animation: 'waitPulse 2s ease-in-out infinite',
+                                        }}>
+                                            <PersonIcon style={{ fontSize: 32, color: '#555570' }} />
+                                        </div>
+
+                                        <div style={{ textAlign: 'center' }}>
+                                            <p style={{
+                                                fontFamily: 'Inter', fontSize: '1rem',
+                                                color: '#8B8BA8', fontWeight: 700,
+                                                margin: '0 0 6px',
+                                            }}>
+                                                You're the only one here
+                                            </p>
+                                            <p style={{
+                                                fontFamily: 'Inter', fontSize: '0.82rem',
+                                                color: '#444460', margin: '0 0 12px', lineHeight: 1.6,
+                                            }}>
+                                                This room is fresh — no one else has joined yet.
+                                                <br />Share the code to invite others:
+                                            </p>
+                                            {/* Copyable meeting code */}
+                                            <div
+                                                onClick={() => navigator.clipboard?.writeText(meetingCode)}
+                                                title="Click to copy"
+                                                style={{
+                                                    display: 'inline-flex', alignItems: 'center', gap: 8,
+                                                    background: 'rgba(124,58,237,0.12)',
+                                                    border: '1px solid rgba(124,58,237,0.3)',
+                                                    borderRadius: 8, padding: '6px 14px',
+                                                    cursor: 'pointer',
+                                                }}>
+                                                <span style={{
+                                                    fontFamily: 'monospace', fontSize: '1rem',
+                                                    color: '#A78BFA', fontWeight: 700, letterSpacing: '1px',
+                                                }}>
+                                                    {meetingCode}
+                                                </span>
+                                                <span style={{ fontSize: '0.7rem', color: '#555570' }}>📋 copy</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* ── YOUR OWN VIDEO — draggable & clickable PiP ── */}
+                            <LocalVideoPiP
+                                localVideoref={localVideoref}
+                                username={username}
+                                video={video}
+                                audio={audio}
+                                screen={screen}
+                                onPin={() => setPinnedId('local')}
+                                position={pipPos}
+                                setPosition={setPipPos}
+                            />
+                        </>
+                    )}
 
                     {/* Chat Panel */}
                     {showModal && (
